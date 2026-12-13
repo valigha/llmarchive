@@ -23,6 +23,10 @@ _order = []         # job ids, newest last
 _threads = {}       # id -> Thread
 _dirty = threading.Event()
 
+# Statuses of a job that is (or will be) working.
+ACTIVE = ("queued", "starting", "downloading", "verifying", "waiting", "hashing", "uploading", "creating")
+RUNNING = ("starting", "downloading", "verifying", "waiting", "hashing", "uploading", "creating")
+
 
 # --------------------------------------------------------------------------- helpers
 
@@ -115,7 +119,7 @@ def load():
         return
     with _lock:
         for j in data:
-            if j.get("status") in ("downloading", "verifying", "queued", "starting", "waiting"):
+            if j.get("status") in ACTIVE:
                 j["status"] = "queued" if config.get("auto_resume") else "paused"
                 j["speed"] = 0
             _jobs[j["id"]] = j
@@ -140,14 +144,22 @@ def list_jobs():
         return [_public(_jobs[i]) for i in reversed(_order) if i in _jobs]
 
 
-def add(repo, revision, sha, label, files, url=None):
+def register(job):
+    """Add a ready-made job (used for Ollama imports)."""
+    with _lock:
+        _jobs[job["id"]] = job
+        _order.append(job["id"])
+    _touch()
+
+
+def add(repo, revision, sha, label, files, url=None, ollama_after=None):
     if not files:
         raise ValueError("Nothing selected")
     # Skip files already queued/active for the same repo.
     with _lock:
         busy = set()
         for j in _jobs.values():
-            if j["repo"] == repo and j["status"] in ("queued", "downloading", "verifying", "paused", "starting", "waiting"):
+            if j.get("kind") != "ollama" and j["repo"] == repo and (j["status"] in ACTIVE or j["status"] == "paused"):
                 busy.update(f["path"] for f in j["files"])
         files = [f for f in files if f["path"] not in busy]
         if not files:
@@ -171,6 +183,7 @@ def add(repo, revision, sha, label, files, url=None):
             "started": None,
             "finished": None,
             "dest": model_dir(repo),
+            "ollama_after": ollama_after,
         }
         _jobs[job["id"]] = job
         _order.append(job["id"])
@@ -184,7 +197,7 @@ def action(job_id, what):
         if not job:
             raise KeyError(job_id)
         st = job["status"]
-        if what == "pause" and st in ("queued", "downloading", "verifying", "starting", "waiting"):
+        if what == "pause" and st in ACTIVE:
             if st == "queued":
                 job["status"], job["message"] = "paused", "Paused"
             else:
@@ -193,12 +206,12 @@ def action(job_id, what):
             job["status"], job["error"], job["message"] = "queued", None, "Waiting in queue"
             job.pop("_stop", None)
         elif what == "cancel" and st not in ("done", "cancelled"):
-            if st in ("downloading", "verifying", "starting", "waiting"):
+            if st in RUNNING:
                 job["_stop"] = "cancel"
             else:
                 job["status"], job["message"] = "cancelled", "Cancelled"
                 _remove_parts(job)
-        elif what == "remove" and st not in ("downloading", "verifying", "starting", "waiting"):
+        elif what == "remove" and st not in RUNNING:
             if st not in ("done",):
                 _remove_parts(job)
             _jobs.pop(job_id, None)
@@ -223,6 +236,8 @@ def clear_finished():
 
 
 def _remove_parts(job):
+    if job.get("kind") == "ollama":  # never touch the real model files
+        return
     for f in job["files"]:
         if f["status"] != "done":
             try:
@@ -241,18 +256,21 @@ def _scheduler():
                 for i in list(_threads):
                     if i not in active:
                         _threads.pop(i)
-                slots = config.get("max_concurrent") - len(active)
-                if slots > 0:
-                    for jid in _order:
-                        job = _jobs.get(jid)
-                        if job and job["status"] == "queued" and jid not in _threads:
-                            job["status"], job["message"] = "starting", "Starting…"
-                            t = threading.Thread(target=_run, args=(jid,), daemon=True)
-                            _threads[jid] = t
-                            t.start()
-                            slots -= 1
-                            if slots <= 0:
-                                break
+                busy_dl = sum(1 for i in active if _jobs.get(i, {}).get("kind") != "ollama")
+                busy_ol = len(active) - busy_dl
+                slots = {"download": config.get("max_concurrent") - busy_dl, "ollama": 1 - busy_ol}
+                for jid in _order:
+                    job = _jobs.get(jid)
+                    if not job or job["status"] != "queued" or jid in _threads:
+                        continue
+                    kind = "ollama" if job.get("kind") == "ollama" else "download"
+                    if slots[kind] <= 0:
+                        continue
+                    job["status"], job["message"] = "starting", "Starting…"
+                    t = threading.Thread(target=_run_ollama if kind == "ollama" else _run, args=(jid,), daemon=True)
+                    _threads[jid] = t
+                    t.start()
+                    slots[kind] -= 1
         except Exception as e:
             print(f"[scheduler] {e}")
         time.sleep(0.5)
@@ -492,13 +510,13 @@ def _recount_total(job):
     job["total"] = sum(x["size"] for x in job["files"])
 
 
-def _speed_meter(job, stop_evt):
+def _speed_meter(job, stop_evt, moving=("downloading",)):
     last_t, last_b = time.time(), None
     samples = []
     while not stop_evt.wait(1.0):
         done = sum(x["done"] for x in job["files"])
         now = time.time()
-        if last_b is not None and job["status"] == "downloading":
+        if last_b is not None and job["status"] in moving:
             samples.append((done - last_b) / max(0.001, now - last_t))
             samples = samples[-5:]
             job["speed"] = max(0, sum(samples) / len(samples))
@@ -533,6 +551,7 @@ def _run(jid):
         job["finished"] = time.time()
         job["speed"] = 0
         _write_manifest(job)
+        _after_download(job)
     except _Stopped as s:
         if str(s) == "cancel":
             _remove_parts(job)
@@ -558,6 +577,58 @@ def _run(jid):
         job.pop("_attempt", None)
         job.pop("_stop", None)
         job.pop("current", None)
+        job["speed"] = 0
+        job["done"] = sum(x["done"] for x in job["files"])
+        stop_evt.set()
+        _touch()
+
+
+def _after_download(job):
+    import ollama
+    try:
+        if any(f["path"].lower().endswith(".gguf") for f in job["files"]):
+            ollama.write_modelfiles(job["dest"], job["repo"])
+    except Exception as e:
+        print(f"[job {job['id']}] could not write Modelfile: {e}")
+    oa = job.get("ollama_after")
+    if not oa:
+        return
+    try:
+        import library
+        groups, mmproj, _ = ollama.gguf_groups(library.list_files(job["dest"]))
+        g = next((x for x in groups if x["quant"] == job["label"]), None)
+        if not g:
+            raise ValueError(f"no GGUF model files for {job['label']}")
+        mm = oa.get("mmproj") if oa.get("mmproj") in mmproj else None
+        nj = ollama.new_job(job["repo"], g["quant"], oa.get("name"), job["dest"], g["files"], mmproj=mm,
+                            num_ctx=oa.get("num_ctx"))
+        job["message"] = f"Complete – sending to Ollama as {nj['ollama_name']}"
+    except Exception as e:
+        job["message"] = f"Complete – but couldn't queue the Ollama import: {e}"
+
+
+def _run_ollama(jid):
+    import ollama
+    job = _jobs[jid]
+    job["status"], job["error"] = "starting", None
+    job["started"] = time.time()
+    for f in job["files"]:
+        if f.get("status") != "done":
+            f["done"], f["status"] = 0, "pending"
+    stop_evt = threading.Event()
+    threading.Thread(target=_speed_meter, args=(job, stop_evt, ("uploading",)), daemon=True).start()
+    try:
+        ollama.run(job, lambda: _check_stop(job))
+        job["status"] = "done"
+        job["finished"] = time.time()
+    except _Stopped as s:
+        job["status"] = "cancelled" if str(s) == "cancel" else "paused"
+        job["message"] = "Stopped – Resume starts the Ollama import again (files already in Ollama are skipped)"
+    except Exception as e:
+        job["status"], job["error"], job["message"] = "error", str(e), "Failed"
+        print(f"[ollama {jid}] {e}")
+    finally:
+        job.pop("_stop", None)
         job["speed"] = 0
         job["done"] = sum(x["done"] for x in job["files"])
         stop_evt.set()

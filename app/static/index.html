@@ -88,9 +88,56 @@
       </div>
     </div>
     <p class="hint">Models are saved to <code id="s-dir"></code> inside the container, as <code>owner/model/file</code>.</p>
+    <h3>Ollama</h3>
+    <label for="s-ollama-url">Ollama address <span class="muted">(for one-click "Add to Ollama")</span></label>
+    <div class="row">
+      <input type="text" id="s-ollama-url" placeholder="http://192.168.1.10:11434" spellcheck="false">
+      <button type="button" class="ghost" id="btn-ollama-test">Test</button>
+    </div>
+    <p class="hint" id="ollama-status"></p>
+    <label for="s-ollama-path">Models share as seen inside the Ollama container <span class="muted">(only for the manual steps)</span></label>
+    <input type="text" id="s-ollama-path" placeholder="/models" spellcheck="false">
     <div class="actions">
       <button value="cancel" class="ghost">Close</button>
       <button value="save" class="primary" id="btn-save-settings">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="ollama-dlg">
+  <form method="dialog">
+    <h2>Add to Ollama</h2>
+    <p class="muted" style="margin:-10px 0 4px"><span id="od-title"></span> · <span id="od-size"></span></p>
+    <label for="od-name">Model name in Ollama</label>
+    <input type="text" id="od-name" spellcheck="false">
+    <div class="grid2">
+      <div id="od-lora-row">
+        <label for="od-lora">LoRA adapter</label>
+        <select id="od-lora"></select>
+      </div>
+      <div id="od-mmproj-row">
+        <label for="od-mmproj">Vision projector <span class="muted">(experimental)</span></label>
+        <select id="od-mmproj"></select>
+      </div>
+      <div>
+        <label for="od-ctx">Context length <span class="muted">(optional)</span></label>
+        <input type="number" id="od-ctx" min="512" step="512" placeholder="Ollama default">
+      </div>
+    </div>
+    <label for="od-system">System prompt <span class="muted">(optional)</span></label>
+    <textarea id="od-system" rows="2" placeholder="e.g. You are a helpful assistant."></textarea>
+    <p class="hint" id="od-hint"></p>
+    <div id="od-manual" class="hidden manual">
+      <h3>Manual steps</h3>
+      <p class="hint">1. This Modelfile was saved next to the model as <code id="od-mf-path"></code>:</p>
+      <pre id="od-modelfile"></pre>
+      <p class="hint">2. <span id="od-mount"></span> Then open the Ollama container's console (Unraid: Docker → ollama → Console) and run:</p>
+      <div class="row"><pre id="od-cmd" class="cmd"></pre><button class="ghost small" id="od-copy">Copy</button></div>
+    </div>
+    <div class="actions">
+      <button value="cancel" class="ghost">Close</button>
+      <button class="ghost" id="od-manual-btn">Manual steps</button>
+      <button class="primary" id="od-send">Add to Ollama</button>
     </div>
   </form>
 </dialog>

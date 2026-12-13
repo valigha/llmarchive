@@ -6,10 +6,19 @@ Every version is kept as its own image tag and GitHub Release, so you can go bac
 | Unraid Repository | Meaning |
 | --- | --- |
 | `ghcr.io/valigha/llmarchive:latest` | newest, may change |
-| `ghcr.io/valigha/llmarchive:1.0.2` | that version, frozen |
-| `ghcr.io/valigha/llmarchive:v1.0.2` | same image, `v` prefix |
+| `ghcr.io/valigha/llmarchive:1.1.0` | that version, frozen |
+| `ghcr.io/valigha/llmarchive:v1.1.0` | same image, `v` prefix |
 
 To roll back: Unraid → Docker → edit the container → set **Repository** to the older version tag → Apply.
+
+## 1.1.0
+
+- **Add to Ollama.** Send any downloaded size to your Ollama container in one click: Library → model → *Use with Ollama* → **Add to Ollama…**. LLM Archive uploads the file over Ollama's API and creates the model, so Ollama doesn't need access to the models share. Progress shows in the Downloads tab (hashing → uploading → creating); the Library then shows ✓ *in Ollama as …*
+- **Add to Ollama when finished**: a tickbox under the sizes table imports each size as soon as its download completes
+- The *Add to Ollama* window sets the model name (default `<model>:<size>`, e.g. `qwen2.5-7b-instruct:q4_k_m`), an optional LoRA adapter, vision projector (experimental), context length and system prompt. Split models are sent with all their parts; files Ollama already has aren't uploaded again
+- **Modelfiles for doing it by hand**: a `Modelfile.<SIZE>` is written next to every downloaded size, and **Manual steps** shows it with the exact `ollama create` command to copy
+- New settings (web UI or template): **Ollama address** (`OLLAMA_URL`) with a Test button, and **Models path inside Ollama** (`OLLAMA_MODELS_PATH`) for the manual commands
+- README: a full *Using your models* guide – Ollama automatic and manual, writing your own Modelfile, llama.cpp, LM Studio and others
 
 ## 1.0.2
 

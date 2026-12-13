@@ -6,6 +6,7 @@ import shutil
 import config
 import downloader
 import hf
+import ollama
 
 
 def scan():
@@ -25,12 +26,29 @@ def scan():
     return [m for m in models if m["files"] or m["partial"]]
 
 
+def list_files(mp):
+    """Finished files in a model folder (relative paths), without our own
+    bookkeeping files."""
+    out = []
+    for dp, dns, fns in os.walk(mp):
+        dns[:] = [d for d in dns if not d.startswith(".")]
+        for fn in fns:
+            if fn.startswith(".") or fn.endswith(".part") or fn.startswith("Modelfile"):
+                continue
+            full = os.path.join(dp, fn)
+            try:
+                out.append({"path": os.path.relpath(full, mp), "size": os.path.getsize(full)})
+            except OSError:
+                pass
+    return out
+
+
 def _describe(owner, name, mp):
     files, partial = [], 0
     for dp, dns, fns in os.walk(mp):
         dns[:] = [d for d in dns if not d.startswith(".")]
         for fn in fns:
-            if fn.startswith("."):
+            if fn.startswith(".") or fn.startswith("Modelfile"):
                 continue
             full = os.path.join(dp, fn)
             rel = os.path.relpath(full, mp)
@@ -50,8 +68,17 @@ def _describe(owner, name, mp):
             man = json.load(fh)
     except Exception:
         pass
-    quants = sorted({f["quant"] for f in files if f["quant"]})
+    quants = sorted({f["quant"] for f in files if f["quant"] and not ollama.is_mmproj(f["path"]) and not ollama.is_lora(f["path"])})
+    groups, mmproj, loras = ollama.gguf_groups(files)
+    sent = man.get("ollama") or {}
+    for g in groups:
+        g["suggested_name"] = ollama.suggest_name(f"{owner}/{name}", g["quant"])
+        g["ollama_names"] = sent.get(g["quant"], [])
+        g["has_modelfile"] = os.path.exists(os.path.join(mp, ollama.modelfile_name(g["quant"])))
     return {
+        "groups": groups,
+        "mmproj": mmproj,
+        "loras": loras,
         "repo": f"{owner}/{name}",
         "url": man.get("url") or f"https://huggingface.co/{owner}/{name}",
         "path": mp,

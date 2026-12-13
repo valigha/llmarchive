@@ -14,6 +14,7 @@ import config
 import downloader
 import hf
 import library
+import ollama
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 def _read_version():
@@ -90,7 +91,7 @@ class Handler(BaseHTTPRequestHandler):
             if method != "get":
                 return self._send(405, {"error": "method not allowed"})
             return self._static(path)
-        except hf.HFError as e:
+        except (hf.HFError, ollama.OllamaError) as e:
             return self._send(400, {"error": str(e)})
         except (ValueError, KeyError) as e:
             return self._send(400, {"error": str(e).strip("'")})
@@ -142,7 +143,7 @@ class Handler(BaseHTTPRequestHandler):
         out = []
         for item in b.get("items", []):
             out.append(downloader.add(b["repo"], b.get("revision"), b.get("sha"), item["label"],
-                                      item["files"], url=b.get("url")))
+                                      item["files"], url=b.get("url"), ollama_after=item.get("ollama")))
         if not out:
             raise ValueError("Pick at least one size to download")
         return out
@@ -167,6 +168,58 @@ class Handler(BaseHTTPRequestHandler):
     def api_post_settings(self, q, b):
         config.update(b)
         return config.public()
+
+    # ---------------------------------------------------------------- Ollama
+    def _group(self, repo, quant):
+        mp = downloader.model_dir(repo)
+        groups, mmproj, loras = ollama.gguf_groups(library.list_files(mp))
+        g = next((x for x in groups if x["quant"] == quant), None)
+        if not g:
+            raise ValueError(f"{quant} of {repo} isn't in the library")
+        return mp, g, mmproj, loras
+
+    def api_post_ollama_test(self, q, b):
+        if "url" in b:
+            config.update({"ollama_url": b["url"]})
+        v = ollama.version()
+        return {"ok": True, "version": v, "models": len(ollama.models()), "url": config.get("ollama_url")}
+
+    def api_get_ollama_models(self, q, b):
+        if not config.get("ollama_url"):
+            return {"configured": False, "models": []}
+        try:
+            return {"configured": True, "models": ollama.models()}
+        except ollama.OllamaError as e:
+            return {"configured": True, "models": [], "error": str(e)}
+
+    def api_post_ollama_send(self, q, b):
+        ollama._base()  # clear error if no address set
+        mp, g, mmproj, loras = self._group(b["repo"], b["quant"])
+        mm = b.get("mmproj") or None
+        ad = b.get("adapter") or None
+        if mm and mm not in mmproj:
+            raise ValueError("Unknown vision projector file")
+        if ad and ad not in loras:
+            raise ValueError("Unknown LoRA adapter file")
+        job = ollama.new_job(b["repo"], g["quant"], b.get("name"), mp, g["files"], mmproj=mm, adapter=ad,
+                             num_ctx=b.get("num_ctx") or None, system=(b.get("system") or "").strip() or None)
+        return {"id": job["id"], "name": job["ollama_name"]}
+
+    def api_post_modelfile(self, q, b):
+        mp, g, mmproj, loras = self._group(b["repo"], b["quant"])
+        mm = b.get("mmproj") if b.get("mmproj") in mmproj else None
+        ad = b.get("adapter") if b.get("adapter") in loras else None
+        text = ollama.modelfile_text(b["repo"], g, mmproj=mm, adapter=ad, num_ctx=b.get("num_ctx") or None,
+                                     system=(b.get("system") or "").strip() or None)
+        path = os.path.join(mp, ollama.modelfile_name(g["quant"]))
+        with open(path, "w") as fh:
+            fh.write(text)
+        info = ollama.manual_instructions(b["repo"], g, mp)
+        if b.get("name"):
+            info["name"] = b["name"]
+            info["command"] = f"ollama create {b['name']} -f {info['path_in_ollama']}"
+        info["modelfile"] = text
+        return info
 
     def api_post_token_check(self, q, b):
         tok = config.get("hf_token")

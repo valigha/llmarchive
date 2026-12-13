@@ -3,7 +3,27 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-const state = { info: null, selected: new Set(), extras: new Set(), settings: {}, disk: null, library: [], jobs: [], tab: "queue", openLib: new Set(), openJobs: new Set() };
+const ACTIVE = ["queued", "starting", "downloading", "verifying", "waiting", "hashing", "uploading", "creating"];
+const RUNNING = ACTIVE.filter((x) => x !== "queued");
+const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage unavailable */ } };
+
+function suggestName(repo, quant, adapter) {
+  const raw = repo.split("/").pop();
+  let base = raw.replace(/[-_.]?gguf$/i, "").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[-._]+|[-._]+$/g, "") || "model";
+  let tag = (quant || "latest").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "latest";
+  if (adapter) {
+    let a = adapter.split("/").pop().replace(/\.gguf$/i, "");
+    const prefix = raw.replace(/-GGUF$/, "");
+    if (a.toLowerCase().startsWith(prefix.toLowerCase())) a = a.slice(prefix.length).replace(/^[-_.]/, "");
+    a = a.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30);
+    if (a) tag += "-" + a;
+  }
+  return base + ":" + tag;
+}
+const ollamaOn = () => !!(state.settings && state.settings.ollama_url);
+
+const state = { addOllama: lsGet("addOllama", false), ollamaModels: null, ollamaError: null, info: null, selected: new Set(), extras: new Set(), settings: {}, disk: null, library: [], jobs: [], tab: "queue", openLib: new Set(), openJobs: new Set() };
 
 // ------------------------------------------------------------------ helpers
 function fmtBytes(n) {
@@ -139,6 +159,8 @@ function renderInspect() {
       <tbody>${rows}</tbody>
     </table></div>
     ${extras}
+    ${i.kind === "gguf" ? `<label class="check ollama-opt"><input type="checkbox" id="add-ollama" ${state.addOllama && ollamaOn() ? "checked" : ""} ${ollamaOn() ? "" : "disabled"}>
+      Add to Ollama when finished <span class="muted">${ollamaOn() ? `– each size becomes its own Ollama model, e.g. <code>${esc(suggestName(i.repo, (i.options[0] || {}).label))}</code>` : "– set the Ollama address in Settings (⚙) to use this"}</span></label>` : ""}
     ${findBtn}
     <div class="dl-bar">
       <div class="sum" id="sel-sum"></div>
@@ -164,6 +186,7 @@ function renderInspect() {
     updateSum();
   }));
   $("#btn-download").addEventListener("click", startDownload);
+  if ($("#add-ollama")) $("#add-ollama").addEventListener("change", (e) => { state.addOllama = e.target.checked; lsSet("addOllama", state.addOllama); });
   const fb = $("#btn-find-q");
   if (fb) fb.addEventListener("click", findQuantized);
   $$("[data-load]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); loadRepo(a.dataset.load); }));
@@ -209,6 +232,9 @@ async function startDownload() {
   const i = state.info;
   const items = selectionItems();
   if (!items.length) return;
+  if (i.kind === "gguf" && state.addOllama && ollamaOn()) {
+    items.forEach((it) => { if (it.label !== "extras") it.ollama = { name: suggestName(i.repo, it.label) }; });
+  }
   try {
     const jobs = await api("download", { body: { repo: i.repo, revision: i.revision, sha: i.sha, url: i.url, items } });
     toast(`Queued ${jobs.length} download${jobs.length > 1 ? "s" : ""} from ${i.repo}`, "ok");
@@ -247,7 +273,7 @@ function loadRepo(id) {
 // ------------------------------------------------------------------ jobs
 function renderJobs() {
   const jobs = state.jobs;
-  const active = jobs.filter((j) => ["downloading", "verifying", "starting", "queued", "waiting"].includes(j.status));
+  const active = jobs.filter((j) => ACTIVE.includes(j.status));
   $("#queue-count").textContent = active.length || "";
   const speed = jobs.reduce((a, j) => a + (j.speed || 0), 0);
   $("#queue-summary").textContent = active.length ? `${active.length} active · ${fmtBytes(speed)}/s` : jobs.length ? "All quiet" : "";
@@ -260,16 +286,16 @@ function renderJobs() {
     const pct = j.total ? Math.min(100, (j.done / j.total) * 100) : (j.status === "done" ? 100 : 0);
     const eta = j.speed > 0 ? (j.total - j.done) / j.speed : NaN;
     const btns = [];
-    if (["downloading", "verifying", "starting", "queued", "waiting"].includes(j.status)) btns.push(["pause", "Pause"]);
+    if (ACTIVE.includes(j.status)) btns.push(["pause", "Pause"]);
     if (["paused", "error", "cancelled"].includes(j.status)) btns.push(["resume", j.status === "paused" ? "Resume" : "Retry"]);
     if (!["done", "cancelled"].includes(j.status)) btns.push(["cancel", "Cancel", "danger"]);
-    if (!["downloading", "verifying", "starting", "waiting"].includes(j.status)) btns.push(["remove", "Remove"]);
+    if (!RUNNING.includes(j.status)) btns.push(["remove", "Remove"]);
     const doneFiles = j.files.filter((f) => f.status === "done").length;
     const dur = j.finished && j.started ? j.finished - j.started : 0;
     return `<div class="job ${j.status}" data-id="${j.id}">
       <div class="job-top">
         <div class="job-title">
-          <div class="name">${esc(j.repo)}<span class="q">${esc(j.label)}</span></div>
+          <div class="name">${esc(j.repo)}<span class="q">${esc(j.label)}</span>${j.kind === "ollama" ? `<span class="to-ollama">→ Ollama <b>${esc(j.ollama_name)}</b></span>` : ""}</div>
           <div class="msg">${esc(j.message || "")}</div>
         </div>
         <span class="pill ${j.status}">${j.status}</span>
@@ -279,14 +305,14 @@ function renderJobs() {
       <div class="job-stats">
         <span><b>${pct.toFixed(1)}%</b></span>
         <span><b>${fmtBytes(j.done)}</b> / ${fmtBytes(j.total)}</span>
-        ${j.status === "downloading" ? `<span><b>${fmtBytes(j.speed)}/s</b></span><span>ETA <b>${fmtTime(eta)}</b></span>` : ""}
-        ${j.status === "paused" && j.done ? `<span>partial files kept – Resume continues from ${fmtBytes(j.done)}</span>` : ""}
+        ${["downloading", "uploading"].includes(j.status) ? `<span><b>${fmtBytes(j.speed)}/s</b></span><span>ETA <b>${fmtTime(eta)}</b></span>` : ""}
+        ${j.status === "paused" && j.done && j.kind !== "ollama" ? `<span>partial files kept – Resume continues from ${fmtBytes(j.done)}</span>` : ""}
         ${j.status === "done" && dur ? `<span>took <b>${fmtTime(dur)}</b> · avg ${fmtBytes(j.total / dur)}/s</span>` : ""}
         <span>${doneFiles}/${j.files.length} files</span>
       </div>
       ${j.error ? `<div class="err">${esc(j.error)}</div>` : ""}
-      <details class="files" ${state.openJobs.has(j.id) ? "open" : ""}><summary>Files · saved to <span class="path">${esc(j.dest)}</span></summary><ul>
-        ${j.files.map((f) => `<li><span>${esc(f.path)}</span><span>${f.status === "done" ? `<span class="ok">✓${f.verified ? " sha256" : f.skipped ? " already there" : ""}</span>` : `${fmtBytes(f.done)} / ${fmtBytes(f.size)}`}</span></li>`).join("")}
+      <details class="files" ${state.openJobs.has(j.id) ? "open" : ""}><summary>Files · ${j.kind === "ollama" ? "sent from" : "saved to"} <span class="path">${esc(j.dest)}</span></summary><ul>
+        ${j.files.map((f) => `<li><span>${esc(f.path)}</span><span>${f.status === "done" ? `<span class="ok">✓${f.verified ? " sha256" : f.skipped ? (j.kind === "ollama" ? " already in Ollama" : " already there") : ""}</span>` : `${fmtBytes(f.done)} / ${fmtBytes(f.size)}`}</span></li>`).join("")}
       </ul></details>
     </div>`;
   }).join("");
@@ -297,7 +323,8 @@ $("#jobs").addEventListener("click", async (e) => {
   if (!b) return;
   const id = b.closest(".job").dataset.id;
   const act = b.dataset.act;
-  if (act === "cancel" && !confirm("Cancel this download and delete the partial files?")) return;
+  const job = state.jobs.find((x) => x.id === id) || {};
+  if (act === "cancel" && job.kind !== "ollama" && !confirm("Cancel this download and delete the partial files?")) return;
   try { await api(`jobs/${id}/${act}`, { body: {} }); poll(true); } catch (err) { toast(err.message, "err"); }
 });
 $("#jobs").addEventListener("toggle", (e) => {
@@ -312,6 +339,23 @@ function fmtChips(m) {
   const ext = new Set(m.files.map((f) => (f.path.match(/\.(safetensors|gguf|bin|pth|onnx|npz)$/i) || [])[1]).filter(Boolean).map((x) => x.toLowerCase()));
   return [...ext];
 }
+function ollamaBox(m) {
+  if (!m.groups || !m.groups.length) return "";
+  const live = state.ollamaModels;
+  const norm = (n) => (n.includes(":") ? n : n + ":latest");
+  const rows = m.groups.map((g) => {
+    const names = g.ollama_names || [];
+    const inOllama = live ? names.filter((n) => live.includes(norm(n))) : names;
+    const stateTxt = inOllama.length
+      ? `<span class="ok">✓ in Ollama as ${inOllama.map((n) => `<code>${esc(n)}</code>`).join(", ")}</span>`
+      : names.length && live ? '<span class="muted">was added, no longer in Ollama</span>' : '<span class="muted">not in Ollama</span>';
+    return `<div class="ol-row"><span class="chip">${esc(g.quant)}</span><span class="num">${fmtBytes(g.size)}</span>${g.files.length > 1 ? `<span class="muted">${g.files.length} parts</span>` : ""}
+      <span class="ol-state">${stateTxt}</span>
+      <button class="small ghost" data-ol="${esc(g.quant)}">Add to Ollama…</button></div>`;
+  }).join("");
+  return `<div class="ol-box"><div class="ol-title">Use with Ollama ${state.ollamaError ? `<span class="muted" title="${esc(state.ollamaError)}">· Ollama not reachable</span>` : !ollamaOn() ? '<span class="muted">· set the Ollama address in Settings for one-click import, or use the manual steps</span>' : ""}</div>${rows}</div>`;
+}
+
 function renderLibrary() {
   const f = $("#lib-filter").value.trim().toLowerCase();
   const list = state.library.filter((m) => !f || m.repo.toLowerCase().includes(f));
@@ -332,6 +376,7 @@ function renderLibrary() {
         ${m.partial ? `<span class="muted" title="Unfinished .part files">+${fmtBytes(m.partial)} partial</span>` : ""}
       </div>
       <div class="lib-body ${open ? "" : "hidden"}">
+        ${ollamaBox(m)}
         ${m.files.map((x) => `<div class="lib-file"><span class="p">${esc(x.path)}</span><span class="num">${fmtBytes(x.size)}</span>
             <button class="small ghost danger" data-del="${esc(x.path)}">Delete</button></div>`).join("")}
         <div class="lib-actions">
@@ -359,7 +404,9 @@ $("#library").addEventListener("click", async (e) => {
     }
     return;
   }
-  if (b.dataset.copy) {
+  if (b.dataset.ol) {
+    openOllamaDialog(state.library.find((x) => x.repo === repo), b.dataset.ol);
+  } else if (b.dataset.copy) {
     try { await navigator.clipboard.writeText(b.dataset.copy); toast("Path copied", "ok"); }
     catch { prompt("Path:", b.dataset.copy); }
   } else if (b.dataset.more) {
@@ -377,9 +424,18 @@ $("#library").addEventListener("click", async (e) => {
 $("#lib-filter").addEventListener("input", renderLibrary);
 $("#btn-lib-refresh").addEventListener("click", loadLibrary);
 
+async function loadOllamaModels() {
+  if (!ollamaOn()) { state.ollamaModels = null; state.ollamaError = null; return; }
+  try {
+    const r = await api("ollama_models");
+    state.ollamaModels = r.error ? null : r.models;
+    state.ollamaError = r.error || null;
+  } catch (err) { state.ollamaModels = null; state.ollamaError = err.message; }
+}
+
 async function loadLibrary() {
   try {
-    const r = await api("library");
+    const [r] = await Promise.all([api("library"), loadOllamaModels()]);
     state.library = r.models;
     if (r.disk) { state.disk = r.disk; renderDisk(); }
     renderLibrary();
@@ -396,6 +452,65 @@ function renderInspectKeepSelection() {
   });
   if ($("#sel-sum")) updateSum();
 }
+
+// ------------------------------------------------------------------ Ollama dialog
+const od = { model: null, group: null, dirty: false };
+function openOllamaDialog(m, quant) {
+  const g = m.groups.find((x) => x.quant === quant);
+  if (!g) return;
+  Object.assign(od, { model: m, group: g, dirty: false });
+  $("#od-title").textContent = `${m.repo} · ${quant}`;
+  $("#od-size").textContent = `${fmtBytes(g.size)}${g.files.length > 1 ? ` in ${g.files.length} parts` : ""}`;
+  $("#od-name").value = suggestName(m.repo, quant);
+  $("#od-mmproj-row").classList.toggle("hidden", !m.mmproj.length);
+  $("#od-mmproj").innerHTML = '<option value="">No</option>' + m.mmproj.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+  $("#od-lora-row").classList.toggle("hidden", !m.loras.length);
+  $("#od-lora").innerHTML = '<option value="">None</option>' + m.loras.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+  $("#od-ctx").value = "";
+  $("#od-system").value = "";
+  $("#od-manual").classList.add("hidden");
+  $("#od-send").disabled = !ollamaOn();
+  $("#od-hint").innerHTML = ollamaOn()
+    ? `Uploads the file${g.files.length > 1 ? "s" : ""} to Ollama at <code>${esc(state.settings.ollama_url)}</code> and creates the model. Ollama keeps its own copy, so this uses another ${fmtBytes(g.size)} on Ollama's disk.`
+    : "Set the Ollama address in Settings (⚙) for one-click import – or use <b>Manual steps</b>.";
+  $("#ollama-dlg").showModal();
+}
+$("#od-name").addEventListener("input", () => { od.dirty = true; });
+$("#od-lora").addEventListener("change", () => { if (!od.dirty) $("#od-name").value = suggestName(od.model.repo, od.group.quant, $("#od-lora").value); });
+function odBody() {
+  return {
+    repo: od.model.repo, quant: od.group.quant, name: $("#od-name").value.trim(),
+    mmproj: $("#od-mmproj").value || null, adapter: $("#od-lora").value || null,
+    num_ctx: +$("#od-ctx").value || null, system: $("#od-system").value.trim() || null,
+  };
+}
+$("#od-send").addEventListener("click", async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api("ollama_send", { body: odBody() });
+    $("#ollama-dlg").close();
+    toast(`Sending to Ollama as ${r.name}`, "ok");
+    switchTab("queue");
+    poll(true);
+  } catch (err) { toast(err.message, "err"); }
+});
+$("#od-manual-btn").addEventListener("click", async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api("modelfile", { body: odBody() });
+    $("#od-modelfile").textContent = r.modelfile;
+    $("#od-mf-path").textContent = r.modelfile_path;
+    $("#od-cmd").textContent = r.command;
+    $("#od-mount").textContent = r.mount_hint;
+    $("#od-manual").classList.remove("hidden");
+    $("#od-manual").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch (err) { toast(err.message, "err"); }
+});
+$("#od-copy").addEventListener("click", async (e) => {
+  e.preventDefault();
+  try { await navigator.clipboard.writeText($("#od-cmd").textContent); toast("Command copied", "ok"); }
+  catch { prompt("Command:", $("#od-cmd").textContent); }
+});
 
 // ------------------------------------------------------------------ tabs
 function switchTab(t) {
@@ -423,6 +538,9 @@ $("#btn-settings").addEventListener("click", () => {
   $("#s-memory").value = s.memory_gb || "";
   $("#s-verify").checked = s.verify_sha256;
   $("#s-resume").checked = s.auto_resume;
+  $("#s-ollama-url").value = s.ollama_url || "";
+  $("#s-ollama-path").value = s.ollama_models_path || "/models";
+  $("#ollama-status").textContent = "";
   $("#s-dir").textContent = s.models_dir;
   $("#token-status").textContent = s.hf_token_set ? "A token is saved. Type a single - and Save to remove it." : "No token saved. Public models work without one.";
   $("#settings").showModal();
@@ -435,6 +553,8 @@ $("#settings-form").addEventListener("submit", async (e) => {
     memory_gb: +$("#s-memory").value || 0,
     verify_sha256: $("#s-verify").checked,
     auto_resume: $("#s-resume").checked,
+    ollama_url: $("#s-ollama-url").value.trim(),
+    ollama_models_path: $("#s-ollama-path").value.trim() || "/models",
   };
   const tok = $("#s-token").value.trim();
   if (tok) body.hf_token = tok === "-" ? "" : tok;
@@ -442,7 +562,19 @@ $("#settings-form").addEventListener("submit", async (e) => {
     state.settings = await api("settings", { body });
     toast("Settings saved", "ok");
     if (state.info) renderInspect();
+    loadLibrary();
   } catch (err) { toast(err.message, "err"); }
+});
+$("#btn-ollama-test").addEventListener("click", async () => {
+  const url = $("#s-ollama-url").value.trim();
+  if (!url) { $("#ollama-status").textContent = "Type the address of your Ollama container first."; return; }
+  $("#ollama-status").innerHTML = '<span class="spinner"></span> Connecting…';
+  try {
+    const r = await api("ollama_test", { body: { url } });
+    $("#s-ollama-url").value = r.url;
+    state.settings.ollama_url = r.url;
+    $("#ollama-status").innerHTML = `<span class="ok">✓ Connected to Ollama ${esc(r.version)} – ${r.models} model${r.models === 1 ? "" : "s"} installed</span>`;
+  } catch (err) { $("#ollama-status").innerHTML = `<span style="color:var(--err)">${esc(err.message)}</span>`; }
 });
 $("#btn-token-check").addEventListener("click", async () => {
   const tok = $("#s-token").value.trim();
@@ -468,12 +600,12 @@ async function poll(now) {
     const doneIds = s.jobs.filter((j) => j.status === "done").map((j) => j.id).join(",");
     if (lastDoneIds !== null && doneIds !== lastDoneIds) {
       const fresh = s.jobs.filter((j) => j.status === "done" && !lastDoneIds.includes(j.id));
-      fresh.forEach((j) => toast(`Finished ${j.repo} ${j.label}`, "ok"));
+      fresh.forEach((j) => toast(j.kind === "ollama" ? `Added to Ollama as ${j.ollama_name}` : `Finished ${j.repo} ${j.label}`, "ok"));
       loadLibrary();
     }
     lastDoneIds = doneIds;
   } catch (err) { /* server restarting – keep trying */ }
-  const busy = state.jobs.some((j) => ["downloading", "verifying", "starting", "queued", "waiting"].includes(j.status));
+  const busy = state.jobs.some((j) => ACTIVE.includes(j.status));
   pollTimer = setTimeout(poll, document.hidden ? 5000 : busy ? 1000 : 3000);
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(true); });

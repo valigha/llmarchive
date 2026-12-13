@@ -22,6 +22,9 @@ _DEFAULTS = {
     "auto_resume": os.environ.get("AUTO_RESUME", "true").lower() in ("1", "true", "yes"),
     "memory_gb": float(os.environ.get("TARGET_MEMORY_GB", "0") or 0),
     "speed_limit_mbps": float(os.environ.get("SPEED_LIMIT_MBPS", "0") or 0),
+    # Ollama integration
+    "ollama_url": os.environ.get("OLLAMA_URL", "").strip().rstrip("/"),
+    "ollama_models_path": os.environ.get("OLLAMA_MODELS_PATH", "/models").strip().rstrip("/") or "/models",
 }
 
 _lock = threading.Lock()
@@ -79,6 +82,14 @@ def update(changes):
                 v = max(0.0, float(v or 0))
             else:
                 v = str(v).strip()
+                if k == "ollama_url":
+                    v = v.rstrip("/")
+                    if v and "://" not in v:
+                        v = "http://" + v
+                    if v and v.count(":") == 1:  # no port given
+                        v += ":11434"
+                elif k == "ollama_models_path":
+                    v = v.rstrip("/") or "/models"
             _settings[k] = v
         data = dict(_settings)
     os.makedirs(CONFIG_DIR, exist_ok=True)

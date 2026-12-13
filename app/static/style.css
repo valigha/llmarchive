@@ -152,8 +152,27 @@ details.files li span:first-child { overflow: hidden; text-overflow: ellipsis; w
 .lib-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; align-items: center; }
 .path { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); }
 
+/* ollama */
+.ollama-opt { margin-top: 14px; }
+.to-ollama { margin-left: 10px; font-weight: 400; color: var(--info); font-size: 13px; }
+.ol-box { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; }
+.ol-title { font-size: 12px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); margin-bottom: 6px; }
+.ol-title .muted { text-transform: none; letter-spacing: 0; }
+.ol-row { display: flex; align-items: center; gap: 10px; padding: 5px 0; flex-wrap: wrap; font-size: 13px; }
+.ol-state { flex: 1; min-width: 160px; }
+.pill.hashing,.pill.uploading,.pill.creating { background: #1c2f3a; color: var(--info); }
+.job.uploading .progress > div, .job.creating .progress > div { background: linear-gradient(90deg, #5aa9ff, #8ccaf5); }
+dialog h3 { font-size: 14px; margin: 22px 0 4px; color: var(--text); }
+select, textarea { width: 100%; background: var(--bg); border: 1px solid var(--line); color: var(--text); border-radius: 9px; padding: 9px 12px; font: inherit; outline: none; }
+select:focus, textarea:focus { border-color: var(--accent); }
+textarea { resize: vertical; }
+pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 12px; overflow-x: auto; margin: 6px 0; white-space: pre-wrap; word-break: break-all; }
+pre.cmd { flex: 1; margin: 0; color: var(--accent2); }
+.manual .row { align-items: center; }
+#ollama-dlg { width: min(640px, 94vw); }
+
 /* dialog */
-dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 16px; padding: 24px; width: min(560px, 92vw); }
+dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 16px; padding: 24px; width: min(560px, 92vw); max-height: 92vh; overflow-y: auto; }
 dialog::backdrop { background: rgba(0,0,0,.6); }
 dialog h2 { margin: 0 0 18px; font-size: 18px; }
 dialog label { margin-top: 14px; }
