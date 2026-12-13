@@ -163,6 +163,8 @@ _NOTES = {
     "F32": "Full 32-bit precision",
 }
 
+_LORA_RE = re.compile(r"(^|[^a-z])(lora|adapter)([^a-z]|$)", re.I)
+
 _EXTRA_RE = re.compile(r"(^|/)(README\.md|LICENSE[^/]*|params|template|config\.json)$", re.I)
 
 
@@ -197,6 +199,9 @@ def build_options(files):
             base = f["path"].rsplit("/", 1)[-1].lower()
             if "mmproj" in base or "projector" in base:
                 extras.append(dict(f, kind="mmproj", label="Vision projector (mmproj) " + (quant_of(f["path"]) or "")))
+                continue
+            if _LORA_RE.search(base):
+                extras.append(dict(f, kind="lora", label="LoRA adapter: " + f["path"].rsplit("/", 1)[-1]))
                 continue
             q = quant_of(f["path"]) or f["path"].rsplit("/", 1)[-1]
             groups.setdefault(q, []).append(f)

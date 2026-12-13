@@ -6,10 +6,19 @@ Every version is kept as its own image tag and GitHub Release, so you can go bac
 | Unraid Repository | Meaning |
 | --- | --- |
 | `ghcr.io/valigha/llmarchive:latest` | newest, may change |
-| `ghcr.io/valigha/llmarchive:1.0.0` | that version, frozen |
-| `ghcr.io/valigha/llmarchive:v1.0.0` | same image, `v` prefix |
+| `ghcr.io/valigha/llmarchive:1.0.1` | that version, frozen |
+| `ghcr.io/valigha/llmarchive:v1.0.1` | same image, `v` prefix |
 
 To roll back: Unraid → Docker → edit the container → set **Repository** to the older version tag → Apply.
+
+## 1.0.1
+
+- **Downloads never give up on a lost connection.** When the internet or Hugging Face can't be reached, or Hugging Face answers with a temporary error (429, 5xx), a download waits 5 s, then 10, 20, 40 s and so on up to 10 minutes between tries, for as long as it takes. It continues from the end of the partial file when the connection returns. The queue shows a **waiting** status with a countdown; Pause → Resume tries again at once. Before, it stopped with an error after about 2 minutes
+- **A checksum mismatch downloads the file once more by itself** before reporting an error
+- **Disk full is reported clearly** and keeps the partial file: free up space and press Retry to continue from where it stopped
+- **On an Unraid user share, free space is checked per file** instead of for the whole download, because later files can overflow from the cache to the array
+- **The header says where the free space comes from**, e.g. `Unraid share 'models'`. Hover it for a note: Unraid reports the free space of the share's *primary storage*, so a cache-first share shows the cache pool's free space, not the array's
+- **LoRA adapter `.gguf` files are no longer listed as model sizes.** They now appear with the vision projector and README as optional extras
 
 ## 1.0.0
 

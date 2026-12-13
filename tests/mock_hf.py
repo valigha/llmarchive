@@ -36,6 +36,7 @@ REPOS = {
             "F16/tiny-llama-F16-00001-of-00002.gguf": blob("f16a", 10 * MB),
             "F16/tiny-llama-F16-00002-of-00002.gguf": blob("f16b", 6 * MB),
             "mmproj-tiny-llama-f16.gguf": blob("mm", 1 * MB),
+            "tiny-llama-Uncensored-LoRA.gguf": blob("lora", 1 * MB),
         },
         "gguf": {"total": 1_100_000_000, "architecture": "llama", "context_length": 131072},
         "card": {"license": "apache-2.0", "base_model": "acme/Tiny-Llama"},

@@ -92,6 +92,19 @@ def disk():
     try:
         os.makedirs(config.MODELS_DIR, exist_ok=True)
         u = shutil.disk_usage(config.MODELS_DIR)
-        return {"total": u.total, "used": u.used, "free": u.free}
+        m = downloader.mount_info(config.MODELS_DIR)
+        fstype, src, root = m.get("fstype", ""), m.get("source", ""), m.get("root", "")
+        if fstype == "fuse.shfs":
+            share = root.strip("/").split("/")[0] if root not in ("", "/") else ""
+            label = f"Unraid share '{share}'" if share else "Unraid user share"
+            note = ("Unraid reports the free space of this share's primary storage. If this is your cache "
+                    "pool rather than the array, change it under Shares → (your share) → Primary storage.")
+        elif fstype:
+            label = f"{src or fstype}" + (f" ({root})" if root not in ("", "/") else "")
+            note = f"Filesystem {fstype} mounted at {m.get('mountpoint')}"
+        else:
+            label, note = "", ""
+        return {"total": u.total, "used": u.used, "free": u.free, "label": label, "note": note,
+                "fstype": fstype, "source": src, "root": root}
     except Exception:
         return None

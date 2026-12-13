@@ -65,6 +65,20 @@ class QuantTests(unittest.TestCase):
         self.assertTrue(opts[1]["split"])
         self.assertEqual(sorted(x["kind"] for x in extras), ["info", "mmproj"])
 
+    def test_lora_is_extra(self):
+        files = [
+            {"path": "Qwen4-35B-A3B-Q8_0.gguf", "size": 100, "sha256": "a"},
+            {"path": "Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf", "size": 5, "sha256": "b"},
+            {"path": "Qwen4-35B-A3B-Uncensored-LoRA.gguf", "size": 5, "sha256": "c"},
+            {"path": "mmproj-BF16.gguf", "size": 5, "sha256": "d"},
+        ]
+        opts, extras, _ = hf.build_options(files)
+        self.assertEqual([o["label"] for o in opts], ["Q8_0"])
+        self.assertEqual(sorted(x["kind"] for x in extras), ["lora", "lora", "mmproj"])
+        # "Explora" or "Floral" in a model name must not count as LoRA
+        opts, extras, _ = hf.build_options([{"path": "Floral-Explorer-Q4_K_M.gguf", "size": 1, "sha256": "x"}])
+        self.assertEqual([o["label"] for o in opts], ["Q4_K_M"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -232,7 +232,7 @@ function loadRepo(id) {
 // ------------------------------------------------------------------ jobs
 function renderJobs() {
   const jobs = state.jobs;
-  const active = jobs.filter((j) => ["downloading", "verifying", "starting", "queued"].includes(j.status));
+  const active = jobs.filter((j) => ["downloading", "verifying", "starting", "queued", "waiting"].includes(j.status));
   $("#queue-count").textContent = active.length || "";
   const speed = jobs.reduce((a, j) => a + (j.speed || 0), 0);
   $("#queue-summary").textContent = active.length ? `${active.length} active · ${fmtBytes(speed)}/s` : jobs.length ? "All quiet" : "";
@@ -245,10 +245,10 @@ function renderJobs() {
     const pct = j.total ? Math.min(100, (j.done / j.total) * 100) : (j.status === "done" ? 100 : 0);
     const eta = j.speed > 0 ? (j.total - j.done) / j.speed : NaN;
     const btns = [];
-    if (["downloading", "verifying", "starting", "queued"].includes(j.status)) btns.push(["pause", "Pause"]);
+    if (["downloading", "verifying", "starting", "queued", "waiting"].includes(j.status)) btns.push(["pause", "Pause"]);
     if (["paused", "error", "cancelled"].includes(j.status)) btns.push(["resume", j.status === "paused" ? "Resume" : "Retry"]);
     if (!["done", "cancelled"].includes(j.status)) btns.push(["cancel", "Cancel", "danger"]);
-    if (!["downloading", "verifying", "starting"].includes(j.status)) btns.push(["remove", "Remove"]);
+    if (!["downloading", "verifying", "starting", "waiting"].includes(j.status)) btns.push(["remove", "Remove"]);
     const doneFiles = j.files.filter((f) => f.status === "done").length;
     const dur = j.finished && j.started ? j.finished - j.started : 0;
     return `<div class="job ${j.status}" data-id="${j.id}">
@@ -265,6 +265,7 @@ function renderJobs() {
         <span><b>${pct.toFixed(1)}%</b></span>
         <span><b>${fmtBytes(j.done)}</b> / ${fmtBytes(j.total)}</span>
         ${j.status === "downloading" ? `<span><b>${fmtBytes(j.speed)}/s</b></span><span>ETA <b>${fmtTime(eta)}</b></span>` : ""}
+        ${j.status === "paused" && j.done ? `<span>partial files kept – Resume continues from ${fmtBytes(j.done)}</span>` : ""}
         ${j.status === "done" && dur ? `<span>took <b>${fmtTime(dur)}</b> · avg ${fmtBytes(j.total / dur)}/s</span>` : ""}
         <span>${doneFiles}/${j.files.length} files</span>
       </div>
@@ -394,7 +395,8 @@ $$(".tab").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.
 function renderDisk() {
   const d = state.disk;
   if (!d) return;
-  $("#disk-text").textContent = `${fmtBytes(d.free)} free of ${fmtBytes(d.total)}`;
+  $("#disk-text").textContent = `${fmtBytes(d.free)} free of ${fmtBytes(d.total)}` + (d.label ? ` · ${d.label}` : "");
+  $("#disk").title = d.note || "Free space in the models folder";
   $("#disk-bar").style.width = ((d.used / d.total) * 100).toFixed(1) + "%";
 }
 $("#btn-settings").addEventListener("click", () => {
@@ -456,7 +458,7 @@ async function poll(now) {
     }
     lastDoneIds = doneIds;
   } catch (err) { /* server restarting – keep trying */ }
-  const busy = state.jobs.some((j) => ["downloading", "verifying", "starting", "queued"].includes(j.status));
+  const busy = state.jobs.some((j) => ["downloading", "verifying", "starting", "queued", "waiting"].includes(j.status));
   pollTimer = setTimeout(poll, document.hidden ? 5000 : busy ? 1000 : 3000);
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(true); });

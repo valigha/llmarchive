@@ -1,8 +1,10 @@
 """Download queue: resumable, SHA-256 verified, persisted across restarts."""
 import hashlib
+import http.client
 import json
 import os
 import shutil
+import socket
 import threading
 import time
 import urllib.error
@@ -14,7 +16,6 @@ import hf
 
 CHUNK = 4 * 1024 * 1024   # hashing block
 READ = 1024 * 1024        # network read size
-RETRIES = 6
 
 _lock = threading.RLock()
 _jobs = {}          # id -> job dict
@@ -60,6 +61,24 @@ def _makedirs(path):
         _fix_owner(m)
 
 
+def mount_info(path):
+    """Which mount a path lives on (from /proc/self/mountinfo), e.g. an Unraid
+    user share shows up as fstype 'fuse.shfs'."""
+    try:
+        target = os.path.realpath(_existing_parent(path))
+        best = {}
+        with open("/proc/self/mountinfo") as fh:
+            for line in fh:
+                a, _, b = line.partition(" - ")
+                pa, pb = a.split(), b.split()
+                mp = pa[4].replace("\\040", " ")
+                if (target == mp or target.startswith(mp.rstrip("/") + "/")) and len(mp) >= len(best.get("mountpoint", "")):
+                    best = {"mountpoint": mp, "root": pa[3], "fstype": pb[0], "source": pb[1] if len(pb) > 1 else ""}
+        return best
+    except Exception:
+        return {}
+
+
 def _public(job):
     j = {k: v for k, v in job.items() if not k.startswith("_")}
     return j
@@ -96,7 +115,7 @@ def load():
         return
     with _lock:
         for j in data:
-            if j.get("status") in ("downloading", "verifying", "queued", "starting"):
+            if j.get("status") in ("downloading", "verifying", "queued", "starting", "waiting"):
                 j["status"] = "queued" if config.get("auto_resume") else "paused"
                 j["speed"] = 0
             _jobs[j["id"]] = j
@@ -128,7 +147,7 @@ def add(repo, revision, sha, label, files, url=None):
     with _lock:
         busy = set()
         for j in _jobs.values():
-            if j["repo"] == repo and j["status"] in ("queued", "downloading", "verifying", "paused", "starting"):
+            if j["repo"] == repo and j["status"] in ("queued", "downloading", "verifying", "paused", "starting", "waiting"):
                 busy.update(f["path"] for f in j["files"])
         files = [f for f in files if f["path"] not in busy]
         if not files:
@@ -165,7 +184,7 @@ def action(job_id, what):
         if not job:
             raise KeyError(job_id)
         st = job["status"]
-        if what == "pause" and st in ("queued", "downloading", "verifying", "starting"):
+        if what == "pause" and st in ("queued", "downloading", "verifying", "starting", "waiting"):
             if st == "queued":
                 job["status"], job["message"] = "paused", "Paused"
             else:
@@ -174,12 +193,12 @@ def action(job_id, what):
             job["status"], job["error"], job["message"] = "queued", None, "Waiting in queue"
             job.pop("_stop", None)
         elif what == "cancel" and st not in ("done", "cancelled"):
-            if st in ("downloading", "verifying", "starting"):
+            if st in ("downloading", "verifying", "starting", "waiting"):
                 job["_stop"] = "cancel"
             else:
                 job["status"], job["message"] = "cancelled", "Cancelled"
                 _remove_parts(job)
-        elif what == "remove" and st not in ("downloading", "verifying", "starting"):
+        elif what == "remove" and st not in ("downloading", "verifying", "starting", "waiting"):
             if st not in ("done",):
                 _remove_parts(job)
             _jobs.pop(job_id, None)
@@ -272,6 +291,47 @@ def _hash_existing(job, f, part, h):
     return n
 
 
+class _DiskError(Exception):
+    pass
+
+
+# Errors that mean "try again later" rather than "this can never work".
+_TRANSIENT_HTTP = {408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524}
+_NET_ERRORS = (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError, socket.timeout, OSError)
+
+
+def _open_or_wait(job, f, url, token, headers):
+    """Open the URL. Network trouble waits and retries for as long as it takes;
+    only problems that can't fix themselves raise."""
+    other_4xx = 0
+    while True:
+        _check_stop(job)
+        try:
+            return hf.open_url(url, token=token, headers=headers, timeout=60)
+        except urllib.error.HTTPError as e:
+            if e.code == 416:
+                return None  # range past the end: file already complete
+            if e.code in (401, 403):
+                raise RuntimeError("Access denied by Hugging Face – this model is gated/private. Add a token in Settings and accept the license on the model page.")
+            if e.code == 404:
+                raise RuntimeError(f"File not found on Hugging Face: {f['path']} (it may have been renamed or removed from the repo)")
+            if e.code in _TRANSIENT_HTTP or e.code >= 500:
+                _wait(job, f"Hugging Face answered HTTP {e.code}")
+                continue
+            other_4xx += 1
+            if other_4xx >= 3:
+                raise RuntimeError(f"HTTP {e.code} while downloading {f['path']}")
+            _wait(job, f"HTTP {e.code}")
+        except _NET_ERRORS as e:
+            _wait(job, _why(e))
+
+
+def _why(e):
+    r = getattr(e, "reason", None) or e
+    txt = str(r) or type(r).__name__
+    return f"connection problem: {txt[:120]}"
+
+
 def _download_file(job, f):
     dest = safe_join(job["dest"], f["path"])
     part = dest + ".part"
@@ -286,103 +346,113 @@ def _download_file(job, f):
     rev = urllib.parse.quote(job["revision"], safe="")
     url = f"{config.HF_ENDPOINT}/{job['repo']}/resolve/{rev}/{urllib.parse.quote(f['path'])}"
     token = config.get("hf_token") or None
-    h = hashlib.sha256() if verify else None
-    attempt = 0
+    redo_after_mismatch = True
 
-    while True:
-        _check_stop(job)
-        have = os.path.getsize(part) if os.path.exists(part) else 0
-        if f["size"] and have > f["size"]:
-            os.remove(part)
-            have = 0
-        if h is not None:
-            h = hashlib.sha256()
-            if have:
-                job["status"] = "verifying"
-                have = _hash_existing(job, f, part, h)
-                job["status"] = "downloading"
-        f["done"] = have
-        f["status"] = "downloading"
-        if f["size"] and have == f["size"]:
-            break
-        headers = {"Range": f"bytes={have}-"} if have else {}
-        try:
-            resp = hf.open_url(url, token=token, headers=headers, timeout=60)
-        except urllib.error.HTTPError as e:
-            if e.code == 416 and have:  # already complete
+    while True:  # one pass per checksum attempt
+        h = None
+        need_rehash = True
+        while True:  # keeps going until the whole file is on disk
+            _check_stop(job)
+            have = os.path.getsize(part) if os.path.exists(part) else 0
+            if f["size"] and have > f["size"]:
+                os.remove(part)
+                have = 0
+            if verify and need_rehash:
+                h = hashlib.sha256()
+                if have:
+                    job["status"] = "verifying"
+                    have = _hash_existing(job, f, part, h)
+                need_rehash = False
+            job["status"] = "downloading"
+            f["done"] = have
+            f["status"] = "downloading"
+            if f["size"] and have == f["size"]:
                 break
-            if e.code in (401, 403):
-                raise RuntimeError("Access denied by Hugging Face – this model is gated/private. Add a token in Settings and accept the license on the model page.")
-            if e.code == 404:
-                raise RuntimeError(f"File not found on Hugging Face: {f['path']}")
-            attempt += 1
-            if attempt > RETRIES:
-                raise RuntimeError(f"HTTP {e.code} while downloading {f['path']}")
-            _backoff(job, attempt, f"HTTP {e.code}")
-            continue
-        except (urllib.error.URLError, OSError, TimeoutError) as e:
-            attempt += 1
-            if attempt > RETRIES:
-                raise RuntimeError(f"Network error: {e}")
-            _backoff(job, attempt, str(e))
-            continue
-
-        try:
-            with resp:
-                code = resp.status
-                if have and code == 200:  # server ignored Range: start over
-                    have = 0
-                    f["done"] = 0
-                    if h is not None:
-                        h = hashlib.sha256()
-                    mode = "wb"
-                else:
-                    mode = "ab" if have else "wb"
-                if not f["size"]:
-                    cl = resp.headers.get("Content-Length")
-                    if cl:
-                        f["size"] = have + int(cl)
-                        _recount_total(job)
-                with open(part, mode) as out:
-                    t0, got0 = time.time(), 0
-                    while True:
-                        _check_stop(job)
-                        b = resp.read(READ if not config.get("speed_limit_mbps") else 256 * 1024)
-                        if not b:
-                            break
-                        out.write(b)
-                        if h is not None:
-                            h.update(b)
-                        f["done"] += len(b)
-                        got0 += len(b)
-                        _throttle(t0, got0)
-                        attempt = 0
+            _ensure_space(job, f, part, have)
+            headers = {"Range": f"bytes={have}-"} if have else {}
+            resp = _open_or_wait(job, f, url, token, headers)
+            if resp is None:
+                break
+            try:
+                with resp:
+                    if have and resp.status == 200:  # server ignored Range: start over
+                        have, f["done"] = 0, 0
+                        if verify:
+                            h = hashlib.sha256()
+                        mode = "wb"
+                    else:
+                        mode = "ab" if have else "wb"
+                    if not f["size"]:
+                        cl = resp.headers.get("Content-Length")
+                        if cl:
+                            f["size"] = have + int(cl)
+                            _recount_total(job)
+                    with open(part, mode) as out:
+                        t0, got0 = time.time(), 0
+                        while True:
+                            _check_stop(job)
+                            b = resp.read(READ if not config.get("speed_limit_mbps") else 256 * 1024)
+                            if not b:
+                                break
+                            try:
+                                out.write(b)
+                            except OSError as e:
+                                raise _DiskError(e)
+                            if h is not None:
+                                h.update(b)
+                            f["done"] += len(b)
+                            got0 += len(b)
+                            _throttle(t0, got0)
+                            if job.get("_attempt"):
+                                job["_attempt"] = 0
+                                job["message"] = f"Connection is back – downloading {f['path']}"
+            except (_Stopped, _DiskError):
+                raise
+            except _NET_ERRORS as e:
+                # The bytes already written are fine; the hash object already
+                # covers them, so carry on from the end of the partial file.
+                _wait(job, _why(e))
+                continue
             if f["size"] and f["done"] < f["size"]:
-                attempt += 1
-                if attempt > RETRIES:
-                    raise RuntimeError(f"Connection kept dropping on {f['path']}")
-                _backoff(job, attempt, "connection closed early")
+                _wait(job, "connection closed early")
                 continue
             break
-        except _Stopped:
-            raise
-        except (urllib.error.URLError, OSError, TimeoutError) as e:
-            attempt += 1
-            if attempt > RETRIES:
-                raise RuntimeError(f"Network error: {e}")
-            _backoff(job, attempt, str(e))
-            continue
 
-    if h is not None:
-        job["message"] = f"Verified {f['path']}"
-        if h.hexdigest() != f["sha256"]:
+        if h is not None and h.hexdigest() != f["sha256"]:
             os.remove(part)
             f["done"] = 0
-            raise RuntimeError(f"Checksum mismatch on {f['path']} – the partial file was deleted, press Retry.")
+            if redo_after_mismatch:
+                redo_after_mismatch = False
+                job["message"] = f"Checksum mismatch on {f['path']} – downloading it again"
+                print(f"[job {job['id']}] checksum mismatch on {f['path']}, retrying once")
+                continue
+            raise RuntimeError(f"Checksum mismatch on {f['path']} twice in a row – the partial file was deleted. Press Retry to try again.")
+        break
+
+    if h is not None:
         f["verified"] = True
+        job["message"] = f"Verified {f['path']}"
     os.replace(part, dest)
     _fix_owner(dest)
     f["status"] = "done"
+
+
+def _size(n):
+    for unit, div in (("TB", 1e12), ("GB", 1e9), ("MB", 1e6)):
+        if n >= div:
+            return f"{n / div:.1f} {unit}"
+    return f"{n / 1e3:.0f} KB"
+
+
+def _ensure_space(job, f, part, have):
+    """Before (re)starting a file, make sure what's left of it fits."""
+    if not f["size"]:
+        return
+    need = f["size"] - have
+    free = shutil.disk_usage(os.path.dirname(part)).free
+    if need > free:
+        raise _DiskError(f"Not enough free space for {f['path']}: needs {_size(need)} more, {_size(free)} free. "
+                         "Free up space (or change the share's primary storage) and press Retry – the partial file is kept.")
 
 
 def _throttle(t0, got):
@@ -395,12 +465,27 @@ def _throttle(t0, got):
         time.sleep(min(2, want - el))
 
 
-def _backoff(job, attempt, why):
-    wait = min(60, 2 ** attempt)
-    job["message"] = f"Retrying in {wait}s ({why})"
-    for _ in range(wait * 2):
+def _wait(job, why):
+    """Wait before trying again: 5 s, 10 s, 20 s ... up to 10 minutes between
+    tries, for as long as it takes. Pause then Resume tries again at once."""
+    n = job.get("_attempt", 0) + 1
+    job["_attempt"] = n
+    wait = min(600, 5 * 2 ** (n - 1))
+    job["status"] = "waiting"
+    job["speed"] = 0
+    if n == 1:
+        print(f"[job {job['id']}] {why} – will keep retrying")
+    end = time.time() + wait
+    while True:
+        left = end - time.time()
+        if left <= 0:
+            break
+        m, sec = divmod(int(left + 0.99), 60)
+        job["message"] = f"{why[:1].upper() + why[1:]} – trying again in {f'{m}m {sec:02d}s' if m else f'{sec}s'} (try {n + 1}). Pause → Resume retries now."
         _check_stop(job)
         time.sleep(0.5)
+    job["status"] = "downloading"
+    job["message"] = "Reconnecting…"
 
 
 def _recount_total(job):
@@ -431,10 +516,13 @@ def _run(jid):
     stop_evt = threading.Event()
     threading.Thread(target=_speed_meter, args=(job, stop_evt), daemon=True).start()
     try:
-        free = shutil.disk_usage(_existing_parent(job["dest"])).free
-        remaining = sum(max(0, x["size"] - x["done"]) for x in job["files"] if x["status"] != "done")
-        if remaining > free:
-            raise RuntimeError(f"Not enough free space: need {remaining / 1e9:.1f} GB, {free / 1e9:.1f} GB free")
+        # On an Unraid user share (shfs) later files can overflow to the array,
+        # so only each file is checked as it starts. Elsewhere check the total.
+        if mount_info(job["dest"]).get("fstype") != "fuse.shfs":
+            free = shutil.disk_usage(_existing_parent(job["dest"])).free
+            remaining = sum(max(0, x["size"] - x["done"]) for x in job["files"] if x["status"] != "done")
+            if remaining > free:
+                raise _DiskError(f"Not enough free space: need {_size(remaining)}, {_size(free)} free. Free up space and press Retry.")
         for f in job["files"]:
             if f["status"] == "done":
                 continue
@@ -454,11 +542,20 @@ def _run(jid):
             job["status"], job["message"] = "cancelled", "Cancelled"
         else:
             job["status"], job["message"] = "paused", "Paused – partial files kept, Resume continues where it stopped"
+    except _DiskError as e:
+        msg = str(e)
+        if "No space left" in msg or "Errno 28" in msg:
+            msg = "The disk is full. Free up space and press Retry – the partial file is kept and continues where it stopped."
+        elif "Errno 30" in msg or "Errno 13" in msg:
+            msg = f"Can't write to the models folder ({msg}). Check the share and its permissions, then press Retry."
+        job["status"], job["error"], job["message"] = "error", msg, "Stopped – disk problem"
+        print(f"[job {jid}] {msg}")
     except Exception as e:
         job["status"], job["error"] = "error", str(e)
         job["message"] = "Failed"
         print(f"[job {jid}] {e}")
     finally:
+        job.pop("_attempt", None)
         job.pop("_stop", None)
         job.pop("current", None)
         job["speed"] = 0

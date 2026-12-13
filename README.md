@@ -11,11 +11,11 @@ A small Docker app for Unraid (or any Docker host). Paste a Hugging Face model l
 - **Shows what fits.** Enter your VRAM or RAM in Settings and each size is marked *fits*, *tight* or *too big*.
 - **Non-GGUF repos** (safetensors, MLX, AWQ and so on) download as a whole model. The app shows the repo's precision and can **find GGUF versions** of the model for you.
 - **A download queue** with live progress, speed and ETA, plus pause, resume, cancel and retry. You can set how many models download in parallel and add an optional speed limit.
-- **Resumable downloads.** Partial files are kept, and unfinished downloads continue automatically after a container restart or update.
+- **Downloads always resume.** Partial files are kept. A lost internet connection or a Hugging Face outage is waited out (retrying for as long as it takes), and unfinished downloads continue automatically after a container restart, update or server reboot.
 - **SHA-256 verification** of every large file against Hugging Face's checksum.
 - **Gated and private models** work with a Hugging Face token, set in the template or in the UI. A *Test* button checks the token.
 - **A library** of what's on disk, grouped by model with quant tags. You can delete single files or whole models, copy the path, or get other sizes.
-- **Disk space checks.** The header shows free space, and a download won't start if it won't fit.
+- **Disk space checks.** The header shows free space and which share or disk it comes from, and a download won't start if it won't fit. On Unraid, a share's free space is that of its *primary storage* (cache or array).
 - **Unraid-friendly.** Files are written as `99:100` (nobody:users) with `UMASK=000`, and the queue is saved on `docker stop`.
 - **No dependencies.** Pure Python standard library on Alpine, so the image is about 50 MB.
 
