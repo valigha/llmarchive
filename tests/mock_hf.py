@@ -24,11 +24,46 @@ def blob(seed, size):
 
 
 MB = 1024 * 1024
+
+QUANT_CARD = b"""---
+quantized_by: TheBloke
+base_model: acme/Tiny-Llama
+---
+## Llamacpp imatrix Quantizations of Tiny-Llama
+
+Using llama.cpp release b4000 for quantization.
+
+Original model: https://huggingface.co/acme/Tiny-Llama
+
+| Filename | Quant type | File Size |
+| -------- | ---------- | --------- |
+| tiny-llama.Q8_0.gguf | Q8_0 | 9MB |
+"""
+
+BASE_CARD = b"""---
+license: llama3.2
+language: [en, de]
+---
+<div align="center"><img src="logo.png"/></div>
+
+# Tiny-Llama
+
+Tiny-Llama is a small 1.1B-parameter chat model trained on 3 trillion tokens. It is built for low-memory devices and fast local inference, with a 128K context window.
+
+- Strong at short conversations and summarising.
+- **Not** suitable for complex reasoning or code.
+
+## Usage
+
+```python
+from transformers import AutoModelForCausalLM
+```
+"""
 REPOS = {
     "TheBloke/Tiny-Llama-GGUF": {
         "gated": False,
         "files": {
-            "README.md": blob("readme", 2000),
+            "README.md": QUANT_CARD,
             "tiny-llama.Q2_K.gguf": blob("q2", 3 * MB),
             "tiny-llama.Q4_K_M.gguf": blob("q4", 5 * MB),
             "tiny-llama.IQ4_XS.gguf": blob("iq4", 4 * MB + 17),
@@ -44,6 +79,7 @@ REPOS = {
     "acme/Tiny-Llama": {
         "gated": False,
         "files": {
+            "README.md": BASE_CARD,
             "config.json": blob("cfg", 700),
             "tokenizer.json": blob("tok", 9000),
             "model-00001-of-00002.safetensors": blob("st1", 6 * MB),
@@ -112,6 +148,9 @@ class API(BaseHTTPRequestHandler):
                 info["gguf"] = r["gguf"]
             if "safetensors" in r:
                 info["safetensors"] = r["safetensors"]
+                info["config"] = {"architectures": ["TinyLlamaForCausalLM"], "model_type": "tiny_llama"}
+                info["tags"] = ["custom_code", "safetensors"]
+                info["library_name"] = "transformers"
             return self.j(200, info)
         # /{owner}/{name}/resolve/{rev}/{path}
         parts = path.lstrip("/").split("/")

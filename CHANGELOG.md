@@ -6,10 +6,16 @@ Every version is kept as its own image tag and GitHub Release, so you can go bac
 | Unraid Repository | Meaning |
 | --- | --- |
 | `ghcr.io/valigha/llmarchive:latest` | newest, may change |
-| `ghcr.io/valigha/llmarchive:1.1.0` | that version, frozen |
-| `ghcr.io/valigha/llmarchive:v1.1.0` | same image, `v` prefix |
+| `ghcr.io/valigha/llmarchive:1.2.0` | that version, frozen |
+| `ghcr.io/valigha/llmarchive:v1.2.0` | same image, `v` prefix |
 
 To roll back: Unraid → Docker → edit the container → set **Repository** to the older version tag → Apply.
+
+## 1.2.0
+
+- **About this model**: inspecting a repo now shows a short description taken from its model card (the README on the Hugging Face page). For GGUF re-uploads, whose README is usually just a file table, it also shows the description of the **original model** they were made from
+- **Works with**: tags showing what the files can be used with (Ollama / llama.cpp / LM Studio for GGUF, vLLM / Transformers / SGLang for safetensors, ComfyUI for image models, Macs only for MLX), plus notes on what's missing – e.g. "needs a GGUF version for Ollama", "uses custom code, so GGUF support may lag behind", "gated: needs a token"
+- The model's architecture and languages are listed, and **Full model card** expands the whole README inside the page
 
 ## 1.1.0
 

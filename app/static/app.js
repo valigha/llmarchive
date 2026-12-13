@@ -103,6 +103,75 @@ function fitBadge(size) {
   return '<span class="fit n" title="Larger than your memory – will spill to CPU/RAM or fail">● too big</span>';
 }
 
+// Small, safe markdown renderer for model cards (input is escaped first).
+function mdToHtml(md) {
+  const inline = (t) => esc(t)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+    .replace(/(^|\s)(https?:\/\/[^\s<]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
+  const out = [];
+  const lines = md.split("\n");
+  for (let n = 0; n < lines.length; n++) {
+    const l = lines[n];
+    if (/^```/.test(l)) {
+      const code = [];
+      while (++n < lines.length && !/^```/.test(lines[n])) code.push(lines[n]);
+      out.push(`<pre>${esc(code.join("\n"))}</pre>`);
+    } else if (/^#{1,6}\s/.test(l)) {
+      const lvl = Math.min(6, l.match(/^#+/)[0].length + 2);
+      out.push(`<h${lvl}>${inline(l.replace(/^#+\s*/, ""))}</h${lvl}>`);
+    } else if (/^\s*\|/.test(l)) {
+      const rows = [];
+      for (; n < lines.length && /^\s*\|/.test(lines[n]); n++) rows.push(lines[n]);
+      n--;
+      const cells = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const body = rows.filter((r) => !/^\s*\|?\s*:?-{2,}/.test(r));
+      out.push(`<div class="table-wrap"><table class="md">${body.map((r, k) => `<tr>${cells(r).map((c) => k === 0 ? `<th>${inline(c)}</th>` : `<td>${inline(c)}</td>`).join("")}</tr>`).join("")}</table></div>`);
+    } else if (/^\s*([-*+]|\d+\.)\s/.test(l)) {
+      const items = [];
+      for (; n < lines.length && /^\s*([-*+]|\d+\.)\s/.test(lines[n]); n++) items.push(lines[n].replace(/^\s*([-*+]|\d+\.)\s/, ""));
+      n--;
+      out.push(`<ul>${items.map((x) => `<li>${inline(x)}</li>`).join("")}</ul>`);
+    } else if (/^>\s?/.test(l)) {
+      out.push(`<blockquote>${inline(l.replace(/^>\s?/, ""))}</blockquote>`);
+    } else if (l.trim()) {
+      const para = [l];
+      while (n + 1 < lines.length && lines[n + 1].trim() && !/^(#|```|\s*\||\s*([-*+]|\d+\.)\s|>)/.test(lines[n + 1])) para.push(lines[++n]);
+      out.push(`<p>${inline(para.join(" "))}</p>`);
+    }
+  }
+  return out.join("");
+}
+
+function aboutBlock(i) {
+  const a = i.about || {};
+  const c = i.compat || {};
+  const base = a.base && a.base.summary ? a.base : null;
+  const summary = a.summary
+    ? `<p class="about-text">${esc(a.summary)}</p>`
+    : (base ? "" : '<p class="muted about-text">The model card has no description.</p>');
+  const baseTxt = base
+    ? `<p class="about-text">${a.summary ? "<b>Original model:</b> " : ""}${esc(base.summary)} <span class="muted">– from the <a href="${esc(base.url)}" target="_blank" rel="noopener">${esc(base.repo)}</a> model card</span></p>`
+    : "";
+  const works = (c.works_with || []).length
+    ? `<div class="works"><span class="muted">Works with:</span> ${c.works_with.map((w) => `<span class="chip ok-chip">${esc(w)}</span>`).join("")}</div>` : "";
+  const notes = (c.notes || []).map((n) => `<li>${esc(n)}</li>`).join("");
+  const facts = [
+    c.architecture && `architecture <b>${esc(c.architecture)}</b>`,
+    (i.languages || []).length && `languages <b>${esc(i.languages.join(", "))}</b>`,
+  ].filter(Boolean).join(" · ");
+  return `<div class="about">
+    <div class="about-title">About this model</div>
+    ${summary}${baseTxt}
+    ${works}
+    ${notes ? `<ul class="notes">${notes}</ul>` : ""}
+    ${facts ? `<p class="muted facts">${facts}</p>` : ""}
+    ${a.card ? `<details class="mcard"><summary>${base ? "Full model card (this repo)" : "Full model card"}</summary><div class="md-body">${mdToHtml(a.card)}</div></details>` : ""}
+  </div>`;
+}
+
 function renderInspect() {
   const i = state.info;
   if (!i) return ($("#inspect-result").innerHTML = "");
@@ -153,6 +222,7 @@ function renderInspect() {
         <div class="badges">${badges}</div>
       </div>
     </div>
+    ${aboutBlock(i)}
     ${i.kind === "gguf" ? `<p class="hint">Pick one or more sizes. Lower bits = smaller and faster, but less accurate. <b>Q4_K_M</b> is the usual sweet spot; Q5/Q6 if you have room.</p>` : `<p class="hint">This repo isn't GGUF, so its precision (${esc(i.precision || "as published")}) is fixed. Look for a GGUF version below if you want to pick a size.</p>`}
     <div class="table-wrap"><table class="opts">
       <thead><tr><th>${i.kind === "gguf" && i.options.length > 1 ? '<label class="sel-all" title="Select all sizes"><input type="checkbox" id="sel-all"><span>All</span></label>' : ""}</th><th>Size / quant</th><th>Bits</th><th class="num">Download</th><th class="num hide-sm">Files</th><th class="hide-sm">Notes</th>${mem ? `<th>${mem} GB</th>` : ""}<th></th></tr></thead>

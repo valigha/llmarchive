@@ -7,6 +7,7 @@ A small Docker app for Unraid (or any Docker host). Paste a Hugging Face model l
 ## Features
 
 - **Paste almost any link.** It accepts a model page, a `/tree/...` or `/blob/...` file link, a `/resolve/...` download link, `owner/model`, or the Ollama style `hf.co/owner/model:Q4_K_M`. A link to a specific file or quant preselects it.
+- **Know what you're getting.** Each repo shows a short description from its model card (and from the original model's card for GGUF re-uploads), what the files work with (Ollama, LM Studio, vLLM...), what's missing, and the full model card on demand.
 - **Pick the size and bits.** GGUF repos list every quant with its bit depth, download size, file count and a short quality note. Split files (`-00001-of-00003`) and Unsloth-style quant folders are grouped together. Vision projectors (`mmproj`) and the README are offered as extras.
 - **Shows what fits.** Enter your VRAM or RAM in Settings and each size is marked *fits*, *tight* or *too big*.
 - **Non-GGUF repos** (safetensors, MLX, AWQ and so on) download as a whole model. The app shows the repo's precision and can **find GGUF versions** of the model for you.

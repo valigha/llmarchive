@@ -152,6 +152,27 @@ details.files li span:first-child { overflow: hidden; text-overflow: ellipsis; w
 .lib-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; align-items: center; }
 .path { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); }
 
+/* about / model card */
+.about { margin-top: 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.about-title { font-size: 11.5px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); margin-bottom: 6px; }
+.about-text { margin: 0 0 8px; }
+.works { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0 4px; font-size: 13px; }
+.chip.ok-chip { color: var(--ok); font-family: inherit; }
+ul.notes { margin: 6px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+ul.notes li { margin: 2px 0; }
+.facts { font-size: 12.5px; margin: 8px 0 0; }
+.facts b { color: var(--text); font-weight: 500; }
+details.mcard { margin-top: 8px; }
+details.mcard summary { cursor: pointer; color: var(--accent2); font-size: 13px; }
+.md-body { max-height: 480px; overflow-y: auto; margin-top: 8px; padding: 4px 12px 8px; border-left: 2px solid var(--line); font-size: 13.5px; }
+.md-body h3, .md-body h4, .md-body h5, .md-body h6 { margin: 14px 0 6px; font-size: 14px; }
+.md-body h3 { font-size: 16px; }
+.md-body p { margin: 6px 0; }
+.md-body ul { padding-left: 20px; margin: 6px 0; }
+.md-body blockquote { margin: 6px 0; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }
+table.md { border-collapse: collapse; font-size: 12.5px; margin: 6px 0; }
+table.md th, table.md td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+
 /* ollama */
 .ollama-opt { margin-top: 14px; }
 .to-ollama { margin-left: 10px; font-weight: 400; color: var(--info); font-size: 13px; }

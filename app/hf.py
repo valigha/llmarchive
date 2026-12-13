@@ -271,6 +271,106 @@ def _guess_bits_from_name(repo, info):
     return None
 
 
+# --------------------------------------------------------------------------- model card
+
+def fetch_readme(repo, revision="main", token=None, limit=400_000):
+    """The repo's README.md (its model card) as text, or None."""
+    q = urllib.parse.quote
+    url = f"{config.HF_ENDPOINT}/{repo}/resolve/{q(revision, safe='')}/README.md"
+    try:
+        with open_url(url, token=token, timeout=20) as r:
+            return r.read(limit).decode("utf-8", "replace")
+    except Exception:
+        return None
+
+
+_FRONT_RE = re.compile(r"\A---\s*\n.*?\n---\s*\n", re.S)
+
+
+def clean_card(text):
+    """Model card markdown without YAML front matter, HTML comments/tags and images."""
+    if not text:
+        return ""
+    t = _FRONT_RE.sub("", text.replace("\r\n", "\n"))
+    t = re.sub(r"<!--.*?-->", "", t, flags=re.S)
+    t = re.sub(r"<(script|style)\b.*?</\1>", "", t, flags=re.S | re.I)
+    t = re.sub(r"<br\s*/?>", "\n", t, flags=re.I)
+    t = re.sub(r"</?(p|div|h[1-6]|li|tr|table)\b[^>]*>", "\n", t, flags=re.I)
+    t = re.sub(r"<img\b[^>]*>", "", t, flags=re.I)
+    t = re.sub(r"<[^>\n]+>", "", t)                      # any other tag, keep inner text
+    t = re.sub(r"\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)", "", t)  # linked badges
+    t = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", t)            # images
+    t = re.sub(r"\n{3,}", "\n\n", t)
+    return t.strip()
+
+
+def _plain(md):
+    md = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", md)          # links -> text
+    md = re.sub(r"[*_`]{1,3}([^*_`]+)[*_`]{1,3}", r"\1", md)     # emphasis / code
+    return re.sub(r"\s+", " ", md).strip()
+
+
+_BORING = re.compile(r"^(using llama\.cpp|original model|quantization|run them|all quants|prompt format|"
+                     r"download|how to|this repo(sitory)? contains (gguf|quantized)|static quants|weighted/imatrix|"
+                     r"license|citation|bibtex|@misc|thanks|special thanks|join|discord|support)", re.I)
+
+
+def summarize(md, max_chars=700):
+    """First real paragraphs of a model card (skips headings, tables, code, badges)."""
+    out, size = [], 0
+    in_code = False
+    for block in re.split(r"\n\s*\n", md):
+        b = block.strip()
+        if b.startswith("```") or in_code:
+            in_code = (b.count("```") % 2 == 1) != in_code
+            continue
+        if not b or b.startswith(("#", "|", ">", "---", "===", "<")) or re.match(r"^[-*+] |^\d+\. ", b) and size:
+            continue
+        text = _plain(b if not re.match(r"^[-*+] ", b) else " ".join(l.lstrip("-*+ ") for l in b.splitlines()))
+        if len(text) < 40 or _BORING.match(text) or text.count("http") > 2:
+            continue
+        out.append(text)
+        size += len(text)
+        if size >= max_chars or len(out) >= 3:
+            break
+    s = " ".join(out)
+    if len(s) > max_chars + 200:
+        s = s[:max_chars].rsplit(" ", 1)[0] + " …"
+    return s
+
+
+def compatibility(kind, info):
+    """What the downloaded files can be used with, plus notes on what's missing."""
+    tags = [t.lower() for t in info.get("tags", [])]
+    lib = (info.get("library_name") or "").lower()
+    pipe = (info.get("pipeline_tag") or "").lower()
+    cfg = info.get("config") or {}
+    arch = (cfg.get("architectures") or [None])[0]
+    works, notes = [], []
+    if kind == "gguf":
+        works = ["Ollama", "llama.cpp", "LM Studio", "Jan", "koboldcpp"]
+        notes.append("GGUF: ready to use. Pick a size, then Add to Ollama or point LM Studio / llama.cpp at the file.")
+    elif lib == "mlx" or "mlx" in tags:
+        works = ["MLX (Apple Silicon Macs)", "LM Studio on a Mac"]
+        notes.append("MLX format only runs on Apple Silicon Macs – not on an Unraid server or in Ollama. Look for a GGUF version.")
+    elif lib == "diffusers" or pipe in ("text-to-image", "image-to-image", "text-to-video", "image-to-video"):
+        works = ["ComfyUI", "Diffusers", "Stable Diffusion WebUI / Forge"]
+        notes.append("This is an image/video generation model, not a chat model – Ollama and LM Studio can't use it.")
+    elif kind == "safetensors":
+        works = ["vLLM", "Transformers", "SGLang"]
+        notes.append("Original (unquantized) weights for GPU servers. Ollama, LM Studio and llama.cpp need a GGUF version – use Find GGUF versions below.")
+    else:
+        works = []
+        notes.append("No GGUF or safetensors weights here – check the model card for how it's meant to be used.")
+    if "custom_code" in tags:
+        notes.append("Uses custom code (trust_remote_code): a new or unusual architecture, so GGUF / Ollama support is less likely or may lag behind.")
+    if any(t in tags for t in ("gptq", "awq", "exl2", "fp8")) and kind != "gguf":
+        notes.append("Already quantized for GPU servers (GPTQ/AWQ/EXL2/FP8) – for vLLM or text-generation-webui, not Ollama.")
+    if info.get("gated"):
+        notes.append("Gated: accept the license on the model page and add a Hugging Face token in Settings before downloading.")
+    return {"works_with": works, "notes": notes, "architecture": arch, "model_type": cfg.get("model_type")}
+
+
 def inspect(link, token=None):
     ref = parse_link(link)
     repo, rev = ref["repo"], ref["revision"]
@@ -309,7 +409,21 @@ def inspect(link, token=None):
     if isinstance(base_model, list):
         base_model = base_model[0] if base_model else None
 
+    # Model card: this repo's summary, and for GGUF re-uploads the original model's too.
+    card_md = clean_card(fetch_readme(repo, rev, token))
+    about = {"summary": summarize(card_md), "card": card_md[:60_000], "base": None}
+    if base_model and base_model != repo and _REPO_RE.match(base_model):
+        base_md = clean_card(fetch_readme(base_model, "main", token))
+        if base_md:
+            about["base"] = {"repo": base_model, "summary": summarize(base_md), "url": f"{config.HF_ENDPOINT}/{base_model}"}
+    langs = card.get("language")
+    if isinstance(langs, str):
+        langs = [langs]
+
     return {
+        "about": about,
+        "compat": compatibility(kind, info),
+        "languages": (langs or [])[:8],
         "repo": repo,
         "revision": rev,
         "sha": info.get("sha"),
