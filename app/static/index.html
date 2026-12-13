@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM Archive</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <img src="icon.svg" alt="" width="30" height="30">
+    <div>
+      <h1>LLM Archive</h1>
+      <span class="sub">Hugging Face model downloader</span>
+    </div>
+  </div>
+  <div class="disk" id="disk" title="Free space in the models folder">
+    <div class="disk-label"><span id="disk-text">–</span></div>
+    <div class="bar"><div id="disk-bar"></div></div>
+  </div>
+  <button class="icon-btn" id="btn-settings" title="Settings" aria-label="Settings">
+    <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1l.4 2.6h4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
+  </button>
+</header>
+
+<main>
+  <section class="card add">
+    <form id="inspect-form" autocomplete="off">
+      <label for="url">Hugging Face link</label>
+      <div class="row">
+        <input id="url" type="text" placeholder="https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF" spellcheck="false">
+        <button type="submit" class="primary" id="btn-inspect">Inspect</button>
+      </div>
+      <p class="hint">Paste a model page, a file link, <code>owner/model</code>, or <code>hf.co/owner/model:Q4_K_M</code>. GGUF repos list every size; other repos download as a whole.</p>
+    </form>
+    <div id="inspect-result"></div>
+  </section>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="queue">Downloads <span class="count" id="queue-count"></span></button>
+    <button class="tab" data-tab="library">Library <span class="count" id="lib-count"></span></button>
+  </nav>
+
+  <section id="tab-queue" class="tab-panel">
+    <div class="panel-head">
+      <span class="muted" id="queue-summary"></span>
+      <button class="ghost small" id="btn-clear">Clear finished</button>
+    </div>
+    <div id="jobs"></div>
+  </section>
+
+  <section id="tab-library" class="tab-panel hidden">
+    <div class="panel-head">
+      <input id="lib-filter" type="search" placeholder="Filter models…">
+      <button class="ghost small" id="btn-lib-refresh">Refresh</button>
+    </div>
+    <div id="library"></div>
+  </section>
+</main>
+
+<dialog id="settings">
+  <form method="dialog" id="settings-form">
+    <h2>Settings</h2>
+    <label>Hugging Face token <span class="muted">(needed for gated / private models)</span></label>
+    <div class="row">
+      <input type="password" id="s-token" placeholder="hf_…" autocomplete="off">
+      <button type="button" class="ghost" id="btn-token-check">Test</button>
+    </div>
+    <p class="hint" id="token-status"></p>
+    <div class="grid2">
+      <div>
+        <label for="s-concurrent">Parallel downloads</label>
+        <input type="number" id="s-concurrent" min="1" max="8">
+      </div>
+      <div>
+        <label for="s-speed">Speed limit (Mbit/s, 0 = none)</label>
+        <input type="number" id="s-speed" min="0" step="10">
+      </div>
+      <div>
+        <label for="s-memory">Your RAM/VRAM for models (GB)</label>
+        <input type="number" id="s-memory" min="0" step="1" placeholder="0 = don't show">
+      </div>
+      <div class="checks">
+        <label class="check"><input type="checkbox" id="s-verify"> Verify SHA-256 checksums</label>
+        <label class="check"><input type="checkbox" id="s-resume"> Resume downloads after restart</label>
+      </div>
+    </div>
+    <p class="hint">Models are saved to <code id="s-dir"></code> inside the container, as <code>owner/model/file</code>.</p>
+    <div class="actions">
+      <button value="cancel" class="ghost">Close</button>
+      <button value="save" class="primary" id="btn-save-settings">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toasts"></div>
+<script src="app.js"></script>
+</body>
+</html>

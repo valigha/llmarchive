@@ -1,0 +1,36 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>llmarchive</Name>
+  <Repository>ghcr.io/valigha/llmarchive:latest</Repository>
+  <Registry>https://github.com/valigha/llmarchive/pkgs/container/llmarchive</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/valigha/llmarchive/issues</Support>
+  <Project>https://github.com/valigha/llmarchive</Project>
+  <Overview>LLM Archive: paste a Hugging Face model link, pick the size / bit-depth (GGUF quantization such as Q4_K_M, Q5_K_M, Q8_0) and download it to your server for later use with Ollama, llama.cpp, LM Studio, Open WebUI, etc. Resumable downloads, SHA-256 verification, queue with live progress, and a library of what you've archived.</Overview>
+  <Category>AI: Tools: Downloaders:</Category>
+  <WebUI>http://[IP]:[PORT:8585]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/valigha/llmarchive/main/unraid/llmarchive.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/valigha/llmarchive/main/unraid/icon.png</Icon>
+  <ExtraParams>--restart unless-stopped</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Config Name="WebUI Port" Target="8585" Default="8585" Mode="tcp" Description="Port for the web interface" Type="Port" Display="always" Required="true" Mask="false">8585</Config>
+  <Config Name="Models" Target="/models" Default="/mnt/user/models" Mode="rw" Description="Where downloaded models are stored (saved as owner/model/file). Point Ollama / llama.cpp / Open WebUI at the same share." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/models</Config>
+  <Config Name="Config" Target="/config" Default="/mnt/user/appdata/llmarchive" Mode="rw" Description="Settings and download queue" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/llmarchive</Config>
+  <Config Name="Hugging Face Token" Target="HF_TOKEN" Default="" Mode="" Description="Optional. Needed for gated models (Llama, Gemma, Mistral...) and private repos. Create a 'Read' token at huggingface.co/settings/tokens. Can also be set from the web UI." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Parallel downloads" Target="MAX_CONCURRENT" Default="1" Mode="" Description="How many models download at the same time (1-8). Also changeable in the web UI." Type="Variable" Display="advanced" Required="false" Mask="false">1</Config>
+  <Config Name="Verify SHA-256" Target="VERIFY_SHA256" Default="true" Mode="" Description="Check every large file against Hugging Face's checksum (true/false)" Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
+  <Config Name="Resume after restart" Target="AUTO_RESUME" Default="true" Mode="" Description="Continue unfinished downloads when the container starts (true/false)" Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
+  <Config Name="Speed limit (Mbit/s)" Target="SPEED_LIMIT_MBPS" Default="0" Mode="" Description="0 = unlimited" Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
+  <Config Name="Model memory (GB)" Target="TARGET_MEMORY_GB" Default="0" Mode="" Description="Your GPU VRAM (or RAM for CPU) in GB. When set, each size shows whether it fits. 0 = hide." Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
+  <Config Name="Web UI password" Target="WEB_PASSWORD" Default="" Mode="" Description="Optional basic-auth password for the web UI (username: anything, or set WEB_USER)" Type="Variable" Display="advanced" Required="false" Mask="true"/>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User ID files are written as" Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group ID files are written as" Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+  <Config Name="UMASK" Target="UMASK" Default="000" Mode="" Description="File permission mask" Type="Variable" Display="advanced" Required="false" Mask="false">000</Config>
+</Container>

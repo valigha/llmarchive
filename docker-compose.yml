@@ -1,0 +1,18 @@
+# For running outside Unraid's template system (or for testing).
+services:
+  llmarchive:
+    image: ghcr.io/valigha/llmarchive:latest
+    # build: .            # uncomment to build locally instead of pulling
+    container_name: llmarchive
+    restart: unless-stopped
+    ports:
+      - "8585:8585"
+    volumes:
+      - /mnt/user/models:/models
+      - /mnt/user/appdata/llmarchive:/config
+    environment:
+      - PUID=99
+      - PGID=100
+      - UMASK=000
+      - HF_TOKEN=          # optional: for gated/private models
+      - MAX_CONCURRENT=1
