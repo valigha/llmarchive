@@ -6,10 +6,14 @@ Every version is kept as its own image tag and GitHub Release, so you can go bac
 | Unraid Repository | Meaning |
 | --- | --- |
 | `ghcr.io/valigha/llmarchive:latest` | newest, may change |
-| `ghcr.io/valigha/llmarchive:1.0.1` | that version, frozen |
-| `ghcr.io/valigha/llmarchive:v1.0.1` | same image, `v` prefix |
+| `ghcr.io/valigha/llmarchive:1.0.2` | that version, frozen |
+| `ghcr.io/valigha/llmarchive:v1.0.2` | same image, `v` prefix |
 
 To roll back: Unraid → Docker → edit the container → set **Repository** to the older version tag → Apply.
+
+## 1.0.2
+
+- **Select all sizes**: an **All** checkbox at the top of the sizes table ticks or clears every quant at once (GGUF repos). It shows a half-ticked state when only some are selected. Sizes already on disk aren't counted in the download total
 
 ## 1.0.1
 

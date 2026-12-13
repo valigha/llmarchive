@@ -135,7 +135,7 @@ function renderInspect() {
     </div>
     ${i.kind === "gguf" ? `<p class="hint">Pick one or more sizes. Lower bits = smaller and faster, but less accurate. <b>Q4_K_M</b> is the usual sweet spot; Q5/Q6 if you have room.</p>` : `<p class="hint">This repo isn't GGUF, so its precision (${esc(i.precision || "as published")}) is fixed. Look for a GGUF version below if you want to pick a size.</p>`}
     <div class="table-wrap"><table class="opts">
-      <thead><tr><th></th><th>Size / quant</th><th>Bits</th><th class="num">Download</th><th class="num hide-sm">Files</th><th class="hide-sm">Notes</th>${mem ? `<th>${mem} GB</th>` : ""}<th></th></tr></thead>
+      <thead><tr><th>${i.kind === "gguf" && i.options.length > 1 ? '<label class="sel-all" title="Select all sizes"><input type="checkbox" id="sel-all"><span>All</span></label>' : ""}</th><th>Size / quant</th><th>Bits</th><th class="num">Download</th><th class="num hide-sm">Files</th><th class="hide-sm">Notes</th>${mem ? `<th>${mem} GB</th>` : ""}<th></th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>
     ${extras}
@@ -146,6 +146,12 @@ function renderInspect() {
     </div>`;
   updateSum();
 
+  if ($("#sel-all")) $("#sel-all").addEventListener("change", (e) => {
+    const on = e.target.checked;
+    i.options.forEach((o) => (on ? state.selected.add(o.id) : state.selected.delete(o.id)));
+    $$("tr.opt").forEach((tr) => { tr.classList.toggle("sel", on); $("input", tr).checked = on; });
+    updateSum();
+  });
   $$("tr.opt").forEach((tr) => tr.addEventListener("click", () => {
     const id = tr.dataset.id;
     state.selected.has(id) ? state.selected.delete(id) : state.selected.add(id);
@@ -177,7 +183,16 @@ function selectionItems() {
   return items;
 }
 
+function syncSelectAll() {
+  const box = $("#sel-all");
+  if (!box || !state.info) return;
+  const n = state.info.options.filter((o) => state.selected.has(o.id)).length;
+  box.checked = n > 0 && n === state.info.options.length;
+  box.indeterminate = n > 0 && n < state.info.options.length;
+}
+
 function updateSum() {
+  syncSelectAll();
   const items = selectionItems();
   const have = onDisk(state.info.repo);
   const size = items.flatMap((x) => x.files).filter((f) => !have.has(f.path)).reduce((a, f) => a + f.size, 0);
