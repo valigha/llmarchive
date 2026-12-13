@@ -16,7 +16,18 @@ import hf
 import library
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-VERSION = os.environ.get("APP_VERSION", "1.0.0")
+def _read_version():
+    here = os.path.dirname(os.path.abspath(__file__))
+    for p in (os.path.join(here, "VERSION"), os.path.join(here, "..", "VERSION")):
+        try:
+            with open(p) as f:
+                return f.read().strip()
+        except OSError:
+            pass
+    return os.environ.get("APP_VERSION", "dev")
+
+
+VERSION = _read_version()
 
 
 class Handler(BaseHTTPRequestHandler):

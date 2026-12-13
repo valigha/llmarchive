@@ -52,9 +52,15 @@ docker run -d --name llmarchive --restart unless-stopped \
   ghcr.io/valigha/llmarchive:latest
 ```
 
+### Versions
+
+The version lives in `VERSION` and shows next to the title in the web UI. Every push to `main` builds the image as
+`ghcr.io/valigha/llmarchive:latest` **and** `:<version>` / `:v<version>`, and creates a GitHub Release from the matching
+`CHANGELOG.md` section. Use `:latest` for easy updates, or pin a version tag to freeze it. See [CHANGELOG.md](CHANGELOG.md).
+
 ### Make the image available
 
-The GitHub Action in `.github/workflows/docker.yml` builds `ghcr.io/valigha/llmarchive:latest` (amd64 and arm64) on every push to `main`. After the first build:
+The GitHub Action in `.github/workflows/publish.yml` builds the image (amd64 and arm64) on every push to `main`. After the first build:
 GitHub → your profile → **Packages → llmarchive → Package settings → Change visibility → Public**, so Unraid can pull it without logging in.
 
 ## Settings

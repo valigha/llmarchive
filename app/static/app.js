@@ -444,6 +444,7 @@ async function poll(now) {
     const s = await api("status");
     state.settings = s.settings;
     state.disk = s.disk;
+    $("#app-version").textContent = "v" + s.version;
     state.jobs = s.jobs;
     renderDisk();
     renderJobs();

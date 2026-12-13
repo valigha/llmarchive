@@ -27,6 +27,7 @@ a:hover { text-decoration: underline; }
 .top { display: flex; align-items: center; gap: 20px; padding: 14px 28px; border-bottom: 1px solid var(--line); background: #151920; position: sticky; top: 0; z-index: 5; }
 .brand { display: flex; align-items: center; gap: 12px; }
 .brand h1 { font-size: 18px; margin: 0; letter-spacing: .2px; }
+.brand h1 small { font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 4px; }
 .brand .sub { color: var(--muted); font-size: 12px; }
 .disk { margin-left: auto; width: 240px; }
 .disk-label { font-size: 12px; color: var(--muted); margin-bottom: 4px; text-align: right; }
@@ -170,7 +171,8 @@ dialog label { margin-top: 14px; }
 @media (max-width: 720px) {
   .top { padding: 12px 14px; gap: 12px; }
   .disk { width: 130px; }
-  .brand .sub { display: none; }
+  .brand h1 small { font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 4px; }
+.brand .sub { display: none; }
   .row { flex-direction: column; }
   .grid2 { grid-template-columns: 1fr; }
   table.opts .hide-sm { display: none; }
